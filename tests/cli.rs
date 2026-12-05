@@ -68,6 +68,49 @@ fn the_copilot_shim_exits_cleanly_on_junk_input() {
 }
 
 #[test]
+fn hook_backends_never_block_on_arguments_they_do_not_understand() {
+    // Hooks registered by another clawlight build can pass arguments this one
+    // doesn't know (`hook --relay` from a newer build, say). clap's usage error
+    // exits 2, which Claude Code reads as "block this tool call / prompt /
+    // stop", so argv skew must degrade to a silent no-op, like junk stdin.
+    // Nothing reaches the backends here, and HOME is redirected on unix anyway.
+    for args in [
+        &["hook", "--relay"][..],
+        &["hook", "--some-future-flag", "value"],
+        &["event", "--some-future-flag"],
+        &["codex-hook", "unexpected-positional"],
+        &["copilot-hook"],
+        &["copilot-hook", "agentStop", "--some-future-flag"],
+        &["name", "only-a-session-id"],
+    ] {
+        let mut cmd = clawlight();
+        cmd.args(args).write_stdin("{}");
+        #[cfg(unix)]
+        cmd.env("HOME", "/nonexistent-clawlight-test-home");
+        let assert = cmd.assert().success();
+        let output = assert.get_output();
+
+        // Claude Code parses hook stdout (as JSON decisions, or as context
+        // added to the prompt), so the note must go to stderr only.
+        assert!(output.stdout.is_empty(), "{args:?} printed to stdout");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("ignoring"),
+            "{args:?} explains itself on stderr, got: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn user_facing_subcommands_still_reject_bad_arguments() {
+    // Only the hidden backends are lenient; a typo at the terminal must still
+    // fail loudly with clap's usage error (exit 2) rather than do nothing.
+    for args in [&["led", "--no-such-flag"][..], &["update"]] {
+        clawlight().args(args).assert().failure().code(2);
+    }
+}
+
+#[test]
 fn the_opencode_plugin_parses_as_a_js_module() {
     // Optional parse check: runs only where `node` is on PATH (the plugin's
     // real coverage is the manual matrix). Skips cleanly otherwise — including

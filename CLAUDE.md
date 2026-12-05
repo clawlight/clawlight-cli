@@ -216,6 +216,11 @@ thin:
 - **Never write to state on a failed read.** `hook.rs` returns `Unreadable` when
   `state.json` can't be parsed (a mid-write snapshot, unknown future schema); the caller
   must not write, or it would wipe every other session's status.
+- **Hook backends never exit 2.** Claude Code reads exit 2 from a hook as "block this
+  tool call / prompt / stop". The registered commands can come from a different clawlight
+  build than the installed binary, so `main` turns a clap usage error for any
+  `HOOK_BACKENDS` subcommand into a stderr note and exit 0, like junk stdin. Hook stdout is
+  read by Claude Code too, so diagnostics go to stderr only.
 - **The auto-namer runs detached** and sets `CLAWLIGHT_NAMING=1` so the nested `claude`
   CLI call's own hooks no-op instead of recursing.
 - **LEDs are opt-in, but a clean first install auto-enables them when a board is already
