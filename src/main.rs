@@ -90,8 +90,26 @@ enum Commands {
     },
 }
 
+/// Hidden subcommands that coding agents run as hooks, as opposed to ones a
+/// person types. Their commands live in settings files written by whichever
+/// clawlight build installed them, so they can outlive or predate this binary.
+const HOOK_BACKENDS: [&str; 5] = ["hook", "event", "codex-hook", "copilot-hook", "name"];
+
 fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // clap exits 2 on a usage error, and Claude Code reads exit 2 from a hook
+        // as "block this tool call / prompt / stop". A hook registered by another
+        // build (say `hook --relay`) must degrade to a no-op, like junk stdin.
+        Err(err) if err.use_stderr() && invoked_as_hook_backend() => {
+            let reason = err.to_string();
+            let reason = reason.lines().next().unwrap_or_default();
+            let reason = reason.trim_start_matches("error: ");
+            eprintln!("clawlight: ignoring a hook invocation this build can't parse ({reason})");
+            return Ok(());
+        }
+        Err(err) => err.exit(),
+    };
 
     match cli.command {
         Some(Commands::Install) => install_hooks(),
@@ -110,6 +128,12 @@ fn main() -> anyhow::Result<()> {
         }) => hook::run_namer(&session_id, &transcript_path),
         None => run_tui(),
     }
+}
+
+fn invoked_as_hook_backend() -> bool {
+    std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| HOOK_BACKENDS.iter().any(|backend| arg == *backend))
 }
 
 fn run_tui() -> anyhow::Result<()> {
